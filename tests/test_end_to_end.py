@@ -2,7 +2,7 @@
 
 import os
 
-from wb_gen import api_payloads, csv_feeds, postgres, reviews, web_events
+from wb_gen import api_payloads, azure_sql, csv_feeds, reviews, web_events
 from wb_gen.feed import write_output
 from wb_gen.release import NOT_RELEASABLE, release_batch
 from wb_gen.validate import validate_run
@@ -16,7 +16,7 @@ GENERATORS = [
     api_payloads.generate_hosts,
     api_payloads.generate_properties,
     api_payloads.generate_support_logs,
-    postgres.generate_postgres,
+    azure_sql.generate_azure_sql,
 ]
 
 
@@ -35,7 +35,7 @@ def test_generate_validate_release(universe, cfg):
             release_batch(cfg, out.feed, int(b["batch"].split("_")[1]))
     failed = [f for f in validate_run(cfg) if f["status"] != "OK"]
     assert failed == []
-    assert not os.path.exists(f"{cfg.inbox_dir}/postgresql")
+    assert not os.path.exists(f"{cfg.inbox_dir}/azure_sql")
 
 
 def test_defect_ids_unique_across_run(universe, cfg):

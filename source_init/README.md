@@ -1,7 +1,7 @@
 # source_init: simulated source systems
 
 Generates the source data for the capstone from `samples.wanderbricks`: files for the
-landing volume and SQL scripts for PostgreSQL. Nothing here ingests, transforms or
+landing volume and T-SQL scripts for Azure SQL Database. Nothing here ingests, transforms or
 creates infrastructure.
 
 ## Layout
@@ -14,10 +14,10 @@ _common.ipynb                    widgets + cfg, used by every notebook via %run
 03_generate_reference_data.ipynb destinations, CSV snapshot
 04_generate_web_events.ipynb     clickstream + page_views, NDJSON
 05_generate_api_payloads.ipynb   api_hosts, api_properties, api_customer_support_logs, paginated JSON
-06_prepare_postgresql.ipynb      users, bookings, booking_updates, SQL scripts
+06_prepare_azure_sql.ipynb        users, bookings, booking_updates, T-SQL scripts
 07_release_batch.ipynb           release one feed batch to the inbox; status; reset
 08_validate_generated_data.ipynb independent checks of every staged/released file
-POSTGRESQL.md                    applying the SQL scripts over TLS, secrets for JDBC
+AZURE_SQL.md                     creating the database, applying the scripts, secrets for JDBC, cost
 wb_gen/                          Python package used by the notebooks (pure Python except sampling.py)
 ```
 
@@ -72,7 +72,7 @@ semantics, plus every synthetic field.
 | `api_hosts` | paginated JSON | full snapshot | `host_id` | 5 |
 | `api_properties` | paginated JSON | full snapshot | `property_id` | 5 |
 | `api_customer_support_logs` | paginated JSON | incremental upserts | `ticket_id` | 5 |
-| `postgresql` | SQL scripts | CDC-style transactions | per table | 5 (applied with psql, not released) |
+| `azure_sql` | T-SQL scripts | CDC-style transactions | per table | 5 (applied to the database, not released) |
 
 What each batch does:
 
@@ -110,8 +110,8 @@ uv run --python 3.12 pytest -q
 
 The tests run every generator on a fake universe with the real column names and types
 (`tests/fixtures.py`). They cover determinism, parsing, defects, expected state, and
-release/reset/validation. The PostgreSQL test applies every script to a throwaway local
-PostgreSQL 17 and is skipped without `brew install postgresql@17`.
+release/reset/validation. The Azure SQL test applies every script to a throwaway local SQL
+server and is skipped unless `WB_TEST_MSSQL` is set (see `AZURE_SQL.md`).
 
 ## Not verified yet
 
@@ -125,4 +125,4 @@ These depend on the live workspace and were not run:
   - CSV: quotes are doubled as in RFC4180, not escaped with `\`. Literal `NULL` and `\N` appear in payments 004. destinations 004 has a multiline field.
   - Parquet: `helpful_votes` is int32 in one file of reviews 004 and int64 in the other.
   - JSON: map-like objects (`experiments`, `attributes`, `response_stats`) are inferred as structs unless declared. Numeric values arrive as strings in clickstream/page_views 004.
-- Whether serverless JDBC can read `sslrootcert` from a volume (see `POSTGRESQL.md`).
+- Azure SQL: the scripts were tested on Azure SQL Edge (arm64 build of the same engine), not on Azure SQL Database. Networking, the JDBC driver on serverless and the free offer are unverified (see `AZURE_SQL.md`).

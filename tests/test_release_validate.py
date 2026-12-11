@@ -65,9 +65,9 @@ def test_unlisted_file_detected(staged):
     assert any(f["check"] == "no_unlisted_files" for f in failures(staged))
 
 
-def test_postgresql_not_releasable(staged):
+def test_azure_sql_not_releasable(staged):
     with pytest.raises(ValueError):
-        release_batch(staged, "postgresql", 1)
+        release_batch(staged, "azure_sql", 1)
 
 
 def test_reset_requires_exact_confirmation(staged):

@@ -21,7 +21,7 @@ config wins.
 | Catalog, schemas, volumes ([`config/config.ipynb`](config/config.ipynb)) | Done |
 | Source discovery and generation ([`source_init/`](source_init/README.md)) | Written and tested locally; not yet run in Databricks |
 | Ingestion, pipelines, jobs, bundles | Not started |
-| PostgreSQL | Not provisioned (deferred to the JDBC lab) |
+| Azure SQL Database | Not provisioned (deferred to the JDBC lab; replaces PostgreSQL, see `source_init/AZURE_SQL.md`) |
 | Governance | Deferred until Gold data exists |
 
 ## Infrastructure
@@ -66,7 +66,7 @@ any watched source directory.
 
 | Source | Entities | Format | Behaviour |
 |---|---|---|---|
-| Operational DB | users, bookings, booking_updates | PostgreSQL | users snapshot, booking upserts/deletes, append-only change events |
+| Operational DB | users, bookings, booking_updates | Azure SQL Database (T-SQL) | users snapshot, booking upserts/deletes, append-only change events |
 | Web analytics | clickstream, page_views | nested NDJSON | append-only stream |
 | Payment provider | payments | CSV | incremental upserts |
 | Review provider | reviews | Parquet | incremental upserts, delete/tombstone tests |
@@ -103,7 +103,7 @@ overwrites and repeat releases. Release while ingestion is stopped.
 ## Data flow
 
 ```
-PostgreSQL (JDBC/CDC) ─┐
+Azure SQL (JDBC/CDC) ─┐
 CSV / Parquet files ───┤
 Web events (NDJSON) ───┼─► landing ─► Bronze ─► Silver ─► Gold ─► SQL dashboard
 API payloads (JSON) ───┘
@@ -135,7 +135,7 @@ stay out of Git.
 1. Discovery, generate fixtures, release baseline payments only.
 2. COPY INTO on payments CSV.
 3. Auto Loader: inference, hints, rescue, evolution, `AvailableNow`, restarts.
-4. JDBC from PostgreSQL: watermark, MERGE, time travel, Change Data Feed.
+4. JDBC from Azure SQL Database: watermark, MERGE, time travel, Change Data Feed.
 5. Nested JSON: explode, positional explode, grain preservation.
 6. Data quality: expectations, quarantine, poisoned-batch recovery.
 7. Lakeflow Declarative Pipelines: streaming tables, materialized views, AUTO CDC, SCD1/SCD2.

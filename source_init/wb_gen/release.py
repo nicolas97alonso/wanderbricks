@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from .common import sha256_bytes
 from .config import GenConfig
 
-NOT_RELEASABLE = {"postgresql"}  # SQL scripts are applied with psql, see POSTGRESQL.md
+NOT_RELEASABLE = {"azure_sql"}  # SQL scripts are applied to the database, see AZURE_SQL.md
 
 
 def _manifest(cfg: GenConfig, feed: str) -> dict:
@@ -58,7 +58,7 @@ def release_batch(cfg: GenConfig, feed: str, batch: int, dry_run: bool = False) 
     the copy is file by file, not atomic.
     """
     if feed in NOT_RELEASABLE:
-        raise ValueError(f"{feed} is not released through the inbox; apply its SQL scripts with psql")
+        raise ValueError(f"{feed} is not released through the inbox; apply its SQL scripts to the database (AZURE_SQL.md)")
     name = batch_name(batch)
     src = f"{cfg.staging_dir}/{feed}/{name}"
     dst = f"{cfg.inbox_dir}/{feed}/{name}"

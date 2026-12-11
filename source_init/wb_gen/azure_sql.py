@@ -1,7 +1,8 @@
-"""PostgreSQL operational source: users, bookings, booking_updates delivered as psql scripts.
+"""Azure SQL Database operational source: users, bookings, booking_updates delivered as T-SQL scripts.
 
 Every script is one transaction guarded by wanderbricks_src.applied_batches, so scripts apply
-strictly in order and never twice. How to run them: source_init/POSTGRESQL.md.
+strictly in order and never twice. There are no GO separators: each script is a single batch, so it
+runs the same in sqlcmd, VS Code and the portal query editor. How to run them: source_init/AZURE_SQL.md.
 """
 
 from datetime import date, datetime, timedelta
@@ -13,7 +14,7 @@ from .contracts import SOURCE_TABLES
 from .feed import FeedBuilder, FeedOutput
 from .universe import assign_windows, delivery_time
 
-FEED, CODE = "postgresql", "PG"
+FEED, CODE = "azure_sql", "SQL"
 SCHEMA = "wanderbricks_src"
 TABLES = ("users", "bookings", "booking_updates")
 PK = {"users": "user_id", "bookings": "booking_id", "booking_updates": "booking_update_id"}
@@ -24,17 +25,18 @@ COLUMNS = {
 }
 NOT_NULL = {"users": {"updated_at"}, "bookings": {"user_id", "updated_at"}, "booking_updates": {"booking_id", "updated_at"}}
 # Source float amounts become numeric(12,2): operational databases store money as exact decimals.
-PG_TYPES = {"bigint": "bigint", "string": "text", "timestamp": "timestamptz", "boolean": "boolean",
-            "date": "date", "int": "integer", "float": "numeric(12,2)"}
-ADDED_COLUMNS = {"currency": "char(3)", "cancellation_reason": "text"}  # batch 004, synthetic
+# datetime2 has no offset: values are UTC by convention (documented in the contract).
+SQL_TYPES = {"bigint": "bigint", "string": "nvarchar(max)", "timestamp": "datetime2(6)", "boolean": "bit",
+             "date": "date", "int": "int", "float": "numeric(12,2)"}
+ADDED_COLUMNS = {"currency": "char(3)", "cancellation_reason": "nvarchar(max)"}  # batch 004, synthetic
 CURRENCY = "EUR"
 # The apostrophe in the first reason exercises SQL quote escaping.
 CANCELLATION_REASONS = ["Guest's travel plans changed", "Duplicate booking", "Property unavailable"]
 INSERT_CHUNK = 500
 
 CONTRACT = {
-    "source_system": f"PostgreSQL 16+ operational database, schema {SCHEMA}",
-    "file_format": "sql: psql scripts, UTF-8, one transaction (BEGIN ... COMMIT) per script",
+    "source_system": f"Azure SQL Database (T-SQL) operational database, schema {SCHEMA}",
+    "file_format": "sql: T-SQL scripts, UTF-8, one batch and one transaction (BEGIN TRANSACTION ... COMMIT TRANSACTION) per script, no GO",
     "delivery": "cdc",
     "grain": {
         "users": "one row per user (snapshot-style entity: inserts and occasional in-place updates)",
@@ -48,13 +50,13 @@ CONTRACT = {
         "carries an updated_at older than the current maximum (batch 005)."
     ),
     "timestamp_semantics": (
-        "timestamptz, UTC. created_at from the source. updated_at = last modification time written by the "
+        "datetime2(6) without offset, always UTC. created_at from the source. updated_at = last modification time written by the "
         "application as an explicit literal (not now()). Batch 001 keeps source updated_at; rows written in "
         "batch 002+ get their write time inside that batch's delivery window."
     ),
     "delete_semantics": (
         "users: never deleted. bookings: hard DELETE in batch 005, no tombstone; invisible to updated_at "
-        "watermark extraction, visible to logical replication. booking_updates: FK ON DELETE CASCADE, so a "
+        "watermark extraction, visible to Change Tracking / CDC. booking_updates: FK ON DELETE CASCADE, so a "
         "booking's events are hard-deleted in the same transaction as the booking."
     ),
 }
@@ -80,15 +82,15 @@ def _lit(v) -> str:
     if v is None:
         return "NULL"
     if isinstance(v, bool):
-        return "TRUE" if v else "FALSE"
+        return "1" if v else "0"
     if isinstance(v, (int, Decimal)):
         return str(v)
-    if isinstance(v, datetime):  # naive UTC
-        return f"'{v.isoformat(sep=' ')}+00'"
+    if isinstance(v, datetime):  # naive UTC; the ISO 'T' form is independent of the session's DATEFORMAT
+        return f"'{v.isoformat()}'"
     if isinstance(v, date):
         return f"'{v.isoformat()}'"
     if isinstance(v, str):
-        return "'" + v.replace("'", "''") + "'"
+        return "N'" + v.replace("'", "''") + "'"
     raise TypeError(f"no SQL literal for {type(v).__name__}: {v!r}")
 
 
@@ -96,12 +98,12 @@ def _money(v):
     return None if v is None else Decimal(repr(v)).quantize(Decimal("0.01"))
 
 
-def _pg_type(table: str, col: str) -> str:
+def _sql_type(table: str, col: str) -> str:
     if col in ADDED_COLUMNS:
         return ADDED_COLUMNS[col]
     if table == "users" and col == "updated_at":
-        return "timestamptz"
-    return PG_TYPES[SOURCE_TABLES[table][col]]
+        return "datetime2(6)"
+    return SQL_TYPES[SOURCE_TABLES[table][col]]
 
 
 class _Script:
@@ -151,56 +153,47 @@ class _Script:
 
 def _guard(script_id: str, prev: str | None) -> str:
     if prev is None:
-        return f"""DO $guard$
+        return (f"IF SCHEMA_ID(N'{SCHEMA}') IS NOT NULL\n"
+                f"  THROW 50001, N'script {script_id}: schema {SCHEMA} already exists, refusing to apply it twice "
+                f"(reset: see AZURE_SQL.md)', 1;")
+    return f"""IF OBJECT_ID(N'{SCHEMA}.applied_batches', N'U') IS NULL
+  THROW 50001, N'script {script_id}: {SCHEMA}.applied_batches does not exist, apply 001_01 first', 1;
+IF EXISTS (SELECT 1 FROM {SCHEMA}.applied_batches WHERE script_id = N'{script_id}')
+  THROW 50002, N'script {script_id} was already applied, refusing to apply it twice', 1;
+DECLARE @last nvarchar(20) = (SELECT max(script_id) FROM {SCHEMA}.applied_batches);
+IF @last IS NULL OR @last <> N'{prev}'
 BEGIN
-  IF to_regnamespace('{SCHEMA}') IS NOT NULL THEN
-    RAISE EXCEPTION 'script {script_id}: schema {SCHEMA} already exists, refusing to apply it twice (reset with DROP SCHEMA {SCHEMA} CASCADE)';
-  END IF;
-END
-$guard$;"""
-    return f"""DO $guard$
-DECLARE
-  last_script text;
-BEGIN
-  IF to_regclass('{SCHEMA}.applied_batches') IS NULL THEN
-    RAISE EXCEPTION 'script {script_id}: {SCHEMA}.applied_batches does not exist, apply 001_01 first';
-  END IF;
-  IF EXISTS (SELECT 1 FROM {SCHEMA}.applied_batches WHERE script_id = '{script_id}') THEN
-    RAISE EXCEPTION 'script {script_id} was already applied, refusing to apply it twice';
-  END IF;
-  SELECT max(script_id) INTO last_script FROM {SCHEMA}.applied_batches;
-  IF last_script IS DISTINCT FROM '{prev}' THEN
-    RAISE EXCEPTION 'script {script_id} needs script {prev} applied first (last applied: %)', coalesce(last_script, 'none');
-  END IF;
-END
-$guard$;"""
+  DECLARE @msg nvarchar(200) = CONCAT(N'script {script_id} needs script {prev} applied first (last applied: ', COALESCE(@last, N'none'), N')');
+  THROW 50003, @msg, 1;
+END;"""
 
 
 def _render(script_id: str, prev: str | None, title: str, body: list[str], pre_guard: list[str] = ()) -> bytes:
     batch = f"batch_{script_id[:3]}"
-    record = f"INSERT INTO {SCHEMA}.applied_batches (script_id, batch) VALUES ('{script_id}', '{batch}');"
+    record = f"INSERT INTO {SCHEMA}.applied_batches (script_id, batch) VALUES (N'{script_id}', N'{batch}');"
     parts = [
-        f"-- wanderbricks PostgreSQL source, script {script_id} ({batch}): {title}\n"
-        "-- Generated by source_init/wb_gen/postgres.py. Apply in order with: psql -v ON_ERROR_STOP=1 -f <this file>",
-        "BEGIN;",
+        f"-- wanderbricks Azure SQL source, script {script_id} ({batch}): {title}\n"
+        "-- Generated by source_init/wb_gen/azure_sql.py. Apply in order, one script at a time (see AZURE_SQL.md).",
+        "SET XACT_ABORT ON;",
+        "BEGIN TRANSACTION;",
         _guard(script_id, prev),
         *pre_guard,
         record,
         *body,
-        "COMMIT;",
+        "COMMIT TRANSACTION;",
     ]
     return ("\n\n".join(parts) + "\n").encode("utf-8")
 
 
 def _schema_sql() -> list[str]:
     def table(name: str, constraints: list[str]) -> str:
-        cols = [f"  {c} {_pg_type(name, c)}{' NOT NULL' if c in NOT_NULL[name] else ''}" for c in COLUMNS[name]]
+        cols = [f"  {c} {_sql_type(name, c)}{' NOT NULL' if c in NOT_NULL[name] else ''}" for c in COLUMNS[name]]
         return f"CREATE TABLE {SCHEMA}.{name} (\n" + ",\n".join(cols + [f"  {c}" for c in constraints]) + "\n);"
 
     return [
-        f"CREATE SCHEMA {SCHEMA};",
-        f"CREATE TABLE {SCHEMA}.applied_batches (\n  script_id text PRIMARY KEY,\n  batch text NOT NULL,\n"
-        "  applied_at timestamptz NOT NULL DEFAULT now()\n);",
+        f"EXEC(N'CREATE SCHEMA {SCHEMA}');  -- CREATE SCHEMA must be alone in its batch, hence EXEC",
+        f"CREATE TABLE {SCHEMA}.applied_batches (\n  script_id nvarchar(20) NOT NULL PRIMARY KEY,\n  batch nvarchar(20) NOT NULL,\n"
+        "  applied_at datetime2(6) NOT NULL DEFAULT SYSUTCDATETIME()\n);",
         table("users", ["PRIMARY KEY (user_id)"]),
         "-- property_id has no FK: properties live in the external API source.",
         table("bookings", ["PRIMARY KEY (booking_id)", f"FOREIGN KEY (user_id) REFERENCES {SCHEMA}.users (user_id)"]),
@@ -219,7 +212,7 @@ def _schema_sql() -> list[str]:
 
 
 def _schema(state_cols: dict) -> dict:
-    return {t: {c: _pg_type(t, c) for c in state_cols[t]} for t in TABLES}
+    return {t: {c: _sql_type(t, c) for c in state_cols[t]} for t in TABLES}
 
 
 def _ticks(universe: dict, batch: int, n: int) -> list:
@@ -265,7 +258,7 @@ def _keys(table: str, ids) -> list[dict]:
     return [{"table": table, "pk": k} for k in ids]
 
 
-def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
+def generate_azure_sql(universe: dict, cfg: GenConfig) -> FeedOutput:
     windows = assign_windows(universe)
     fb = FeedBuilder(FEED, CODE, cfg, CONTRACT, list(NOTES))
     state = {t: {} for t in TABLES}
@@ -295,7 +288,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
 
     # Batch 001: schema and historical load (window 1), source timestamps kept.
     b1 = fb.batch(1, "Schema, guard table and historical load of window-1 users, bookings and booking_updates")
-    b1.add_file("postgresql_001_01_schema.sql", _render("001_01", None, "schema, constraints and indexes", [], _schema_sql()),
+    b1.add_file("azure_sql_001_01_schema.sql", _render("001_01", None, "schema, constraints and indexes", [], _schema_sql()),
                 rows=0, note="DDL only")
     s = _Script(state)
     users1 = sorted((u for u in universe["users"] if windows.user[u["user_id"]] == 1), key=lambda u: u["user_id"])
@@ -305,7 +298,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
     s.insert("users", [_user_row(u, u["created_at"] or delivery_time(universe, 0)) for u in users1])
     s.insert("bookings", [_source_row("bookings", b) for b in bookings1])
     s.insert("booking_updates", [_source_row("booking_updates", e) for e in events1])
-    b1.add_file("postgresql_001_02_load.sql", _render("001_02", "001_01", "historical load (window 1)", s.sql), rows=s.rows)
+    b1.add_file("azure_sql_001_02_load.sql", _render("001_02", "001_01", "historical load (window 1)", s.sql), rows=s.rows)
     b1.expected_changes = _changes(s)
     b1.schema = _schema(cols)
     _set_state(b1, state)
@@ -325,7 +318,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
         s.insert("bookings", [{**_source_row("bookings", b), "updated_at": next(ticks)} for b in bookings2])
     if events2:
         s.insert("booking_updates", [{**_source_row("booking_updates", e), "updated_at": next(ticks)} for e in events2])
-    b2.add_file("postgresql_002_01_changes.sql", _render("002_01", "001_02", "new users, bookings, booking_updates", s.sql),
+    b2.add_file("azure_sql_002_01_changes.sql", _render("002_01", "001_02", "new users, bookings, booking_updates", s.sql),
                 rows=s.rows)
     b2.expected_changes = _changes(s)
     b2.schema = _schema(cols)
@@ -355,7 +348,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
         dup["email"] = email_fn(dup["email"])
         s.insert("users", [dup])
         dups.append(dup["user_id"])
-    f3 = b3.add_file("postgresql_003_01_changes.sql", _render("003_01", "002_01", "updates, shared timestamps, duplicate users", s.sql),
+    f3 = b3.add_file("azure_sql_003_01_changes.sql", _render("003_01", "002_01", "updates, shared timestamps, duplicate users", s.sql),
                      rows=s.rows)
     b3.add_defect(
         "identical_timestamp",
@@ -381,9 +374,9 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
 
     # Batch 004: ADD COLUMN migration, then cancellations and new bookings, some with values only a CHECK could stop.
     b4 = fb.batch(4, "Schema evolution (currency, cancellation_reason) and bookings with quality problems")
-    alter = f"ALTER TABLE {SCHEMA}.bookings\n" + ",\n".join(f"  ADD COLUMN {c} {t}" for c, t in ADDED_COLUMNS.items()) + ";"
-    f41 = b4.add_file("postgresql_004_01_schema_evolution.sql",
-                      _render("004_01", "003_01", "ALTER TABLE bookings ADD COLUMN", [alter]), rows=0, note="DDL only")
+    alter = f"ALTER TABLE {SCHEMA}.bookings ADD\n" + ",\n".join(f"  {c} {t} NULL" for c, t in ADDED_COLUMNS.items()) + ";"
+    f41 = b4.add_file("azure_sql_004_01_schema_evolution.sql",
+                      _render("004_01", "003_01", "ALTER TABLE bookings ADD currency, cancellation_reason", [alter]), rows=0, note="DDL only")
     for r in state["bookings"].values():
         r.update({c: None for c in ADDED_COLUMNS})
     cols["bookings"] += list(ADDED_COLUMNS)
@@ -420,7 +413,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
         if kind != "valid":
             bad.setdefault(kind, []).append(row["booking_id"])
     s.insert("bookings", new_bookings)
-    f42 = b4.add_file("postgresql_004_02_changes.sql",
+    f42 = b4.add_file("azure_sql_004_02_changes.sql",
                       _render("004_02", "004_01", "cancellations and new bookings with currency", s.sql), rows=s.rows)
     b4.add_defect(
         "added_column",
@@ -465,7 +458,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
         else:
             fix = {"total_amount": -r["total_amount"]}
         emit_event(s, s.update("bookings", bid, {**fix, "updated_at": ts}))
-    f5 = b5.add_file("postgresql_005_01_changes.sql", _render("005_01", "004_02", "late update, hard deletes, recovery", s.sql),
+    f5 = b5.add_file("azure_sql_005_01_changes.sql", _render("005_01", "004_02", "late update, hard deletes, recovery", s.sql),
                      rows=s.rows)
     b5.add_defect(
         "late_record",
@@ -479,7 +472,7 @@ def generate_postgres(universe: dict, cfg: GenConfig) -> FeedOutput:
         "hard_delete",
         f"bookings hard-deleted; ON DELETE CASCADE also removed their {len(cascaded)} booking_updates rows. No tombstone.",
         _keys("bookings", deleted) + _keys("booking_updates", cascaded),
-        "Invisible to watermark extraction: detect by comparing source keys (anti-join) or consume logical replication "
+        "Invisible to watermark extraction: detect by comparing source keys (anti-join) or consume Change Tracking / CDC "
         "deletes; remove or flag the rows downstream.",
         file=f5,
     )

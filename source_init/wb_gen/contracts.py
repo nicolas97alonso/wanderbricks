@@ -168,7 +168,7 @@ PRIMARY_KEYS = {
     "booking_updates": ["booking_update_id"],
     "payments": ["payment_id"],
     "reviews": ["review_id"],
-    "page_views": ["view_id"],
+    "page_views": ["view_id"],  # assumed; NOT unique in the real source, discovery reports it
     "customer_support_logs": ["ticket_id"],
 }
 

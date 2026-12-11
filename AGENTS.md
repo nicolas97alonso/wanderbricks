@@ -81,9 +81,10 @@ Sources, formats and per-source behaviour are in `README.md` and section 4 and
   semantics.
 - Shared config/utilities parameterize catalog, source root, staging root,
   seed, size and run ID.
-- PostgreSQL: generate init and independently runnable change scripts with
-  PK/FK, incremental timestamps, identical update timestamps across rows,
-  late update and hard delete. Provide TLS connection instructions. Do not
+- Operational database: Azure SQL Database (T-SQL), not PostgreSQL (decision
+  2026-12-11, cost). Generate init and independently runnable change scripts
+  with PK/FK, incremental timestamps, identical update timestamps across
+  rows, late update and hard delete. Provide connection instructions. Do not
   provision the server.
 - API payloads: static paginated JSON files are enough; a local mock server is
   optional.
@@ -107,4 +108,4 @@ Format-specific complexity to include is listed in brief section 7.4.
   COPY INTO is the first ingestion exercise.
 - Generator logic lives in `source_init/wb_gen/` (pure Python, testable
   locally); notebooks only sample with Spark and call it. Keep it that way.
-- PostgreSQL deferred to the JDBC lab. Governance deferred until Gold exists.
+- Azure SQL Database deferred to the JDBC lab. Governance deferred until Gold exists.

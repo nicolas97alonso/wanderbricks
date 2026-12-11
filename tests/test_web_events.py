@@ -6,7 +6,7 @@ from wb_gen.feed import write_output
 from wb_gen.universe import assign_windows
 from wb_gen.web_events import generate_clickstream, generate_page_views
 
-FEEDS = {"clickstream": (generate_clickstream, "event_id"), "page_views": (generate_page_views, "view_id")}
+FEEDS = {"clickstream": (generate_clickstream, "event_id"), "page_views": (generate_page_views, "event_id")}
 
 
 @pytest.fixture(params=sorted(FEEDS))
@@ -71,7 +71,7 @@ def test_expected_state_matches_independent_replay(out):
         valid = [r for r in lines if isinstance(r["timestamp"], str)]
         new = 0
         for r in valid:
-            key = int(r[k]) if k == "view_id" else r[k]
+            key = r[k]
             if key not in seen:
                 seen[key], new = r, new + 1
         ch, st = changes(out, n), state(out, n)
@@ -214,11 +214,10 @@ def test_real_values_preserved(out, universe):
         for s in st:
             assert (s["event"], s["device"], s["user_id"], s["property_id"], s["timestamp"][:19]) in src
     else:
-        src = {r["view_id"]: r for r in universe["page_views"]}
+        src = {(r["view_id"], r["user_id"], r["property_id"], r["page_url"], r["timestamp"].strftime("%Y-%m-%dT%H:%M:%S"))
+               for r in universe["page_views"]}
         for s in st:
-            r = src[s["view_id"]]
-            assert (s["user_id"], s["property_id"], s["page_url"]) == (r["user_id"], r["property_id"], r["page_url"])
-            assert s["timestamp"][:19] == r["timestamp"].strftime("%Y-%m-%dT%H:%M:%S")
+            assert (s["view_id"], s["user_id"], s["property_id"], s["page_url"], s["timestamp"][:19]) in src
 
 
 def test_deterministic(out, universe, cfg):
@@ -232,3 +231,13 @@ def test_write_output(out, cfg):
     assert res["files"] == len(out.data_files)
     assert os.path.exists(f"{cfg.staging_dir}/{out.feed}/batch_005/{out.feed}_005_02.ndjson")
     assert os.path.exists(f"{cfg.manifest_dir}/{out.feed}/manifest.json")
+
+
+def test_page_views_with_repeated_view_ids(universe, cfg):
+    # The real source repeats view_id; distinct rows must stay distinct events.
+    rows = universe["page_views"]
+    universe["page_views"] = [{**r, "view_id": 1 + i % 3} for i, r in enumerate(rows)]
+    out = generate_page_views(universe, cfg)
+    batches = out.manifest["batches"]
+    quarantined = sum(b["expected_changes"]["incompatible_lines"] for b in batches)  # never re-sent
+    assert batches[-1]["expected_state"]["rows"] == len(rows) - quarantined

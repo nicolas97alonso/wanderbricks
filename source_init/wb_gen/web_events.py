@@ -47,7 +47,7 @@ CLK_SCHEMA_V2 = CLK_SCHEMA_V1.replace(
 CLK_HINTS_SCHEMA = "struct<ua:struct<browser:string,os:string>,connection:struct<type:string,rtt_ms:int>,tags:array<string>>"
 
 PGV_SCHEMA_V1 = (
-    "view_id bigint, schema_version int, user_id bigint, property_id bigint, page_url string, device_type string, "
+    "event_id string, view_id bigint, schema_version int, user_id bigint, property_id bigint, page_url string, device_type string, "
     "referrer string, timestamp timestamp, sent_at timestamp, "
     "page struct<title:string,breadcrumbs:array<struct<level:int,label:string>>>, perf struct<ttfb_ms:int,load_ms:int>"
 )
@@ -480,7 +480,15 @@ def generate_clickstream(universe: dict, cfg) -> FeedOutput:
 def generate_page_views(universe: dict, cfg) -> FeedOutput:
     feed = "page_views"
     rows = universe["page_views"]
-    events = _sorted_events(rows, lambda r: r["view_id"])
+    seen = {}
+
+    def key_fn(r):
+        # view_id is not unique in the real source, so it cannot identify an event.
+        base = canonical_json(r)
+        seen[base] = seen.get(base, 0) + 1
+        return stable_uuid(feed, base, seen[base])
+
+    events = _sorted_events(sorted(rows, key=canonical_json), key_fn)
     by_key = {e["key"]: e for e in events}
     props = {p["property_id"]: p for p in universe["properties"]}
     dests = {d["destination_id"]: d for d in universe["destinations"]}
@@ -497,6 +505,7 @@ def generate_page_views(universe: dict, cfg) -> FeedOutput:
         row, r = e["row"], cfg.rng(feed, "render", str(e["key"]))
         pid = row["property_id"]
         rec = {
+            "event_id": e["key"],
             "view_id": row["view_id"],
             "schema_version": version,
             "user_id": row["user_id"],
@@ -521,6 +530,7 @@ def generate_page_views(universe: dict, cfg) -> FeedOutput:
     def state_row(rec, batch):
         bc = rec["page"]["breadcrumbs"]
         return {
+            "event_id": rec["event_id"],
             "view_id": _int(rec["view_id"]),
             "user_id": _int(rec["user_id"]),
             "property_id": _int(rec["property_id"]),
@@ -540,7 +550,7 @@ def generate_page_views(universe: dict, cfg) -> FeedOutput:
         }
 
     def ts_to_object(rec):
-        rec["timestamp"] = _epoch_object(by_key[rec["view_id"]]["ts"])
+        rec["timestamp"] = _epoch_object(by_key[rec["event_id"]]["ts"])
 
     always = lambda rec: True
     mutators = [
@@ -563,16 +573,17 @@ def generate_page_views(universe: dict, cfg) -> FeedOutput:
         "source_system": "Wanderbricks web page-view tracker (samples.wanderbricks.page_views)",
         "file_format": "ndjson",
         "delivery": "append_only",
-        "grain": "one line per page-view delivery; one page view per view_id",
-        "keys": ["view_id"],
+        "grain": "one line per page-view delivery; one page view per event_id",
+        "keys": ["event_id"],
         "ordering": "001-004: lines sorted by event time within a file; 005: unordered (out_of_order defects)",
         "timestamp_semantics": "timestamp = view time from the source, UTC, ISO-8601 with Z; sent_at = synthetic "
                                "tracker send time, UTC",
         "delete_semantics": "none: immutable events, never updated or deleted; redeliveries are duplicates",
     }
-    notes = _common_notes("view_id") + _skipped_note(rows) + [
-        "Real fields: view_id, user_id, property_id, page_url, device_type, referrer, timestamp.",
-        "Synthetic: schema_version, sent_at, page (title from properties, breadcrumbs from destination/property), perf, "
+    notes = _common_notes("event_id") + _skipped_note(rows) + [
+        "Real fields: view_id, user_id, property_id, page_url, device_type, referrer, timestamp. view_id is NOT unique in "
+        "samples.wanderbricks.page_views, so it is only a regular column here.",
+        "Synthetic: event_id (uuid5 of the source row + occurrence number; identifies one page view), schema_version, sent_at, page (title from properties, breadcrumbs from destination/property), perf, "
         "and in 004+ consent_given and page.lang.",
         "page.breadcrumbs: array of structs with 1-based level; empty array when the view has no known property.",
     ]

@@ -9,6 +9,8 @@ from .config import GenConfig
 from .contracts import PRIMARY_KEYS, SOURCE_TABLES, check_columns
 
 VIEW_PREFIX = "wb_s_"
+# Measured in the real source: page_views.view_id repeats (2970 of 3000 sampled rows were duplicates).
+NOT_UNIQUE = {"page_views"}
 
 
 def verify_contract(spark, source_schema: str) -> None:
@@ -56,7 +58,7 @@ def _sample_sql(src: str, seed: int, limits: dict) -> dict[str, str]:
             WHERE p.timestamp IS NOT NULL
               AND p.user_id IN (SELECT user_id FROM {src}.users)
               AND (p.property_id IS NULL OR p.property_id IN ({valid_props}))
-            ORDER BY xxhash64(p.view_id, {seed}), p.view_id
+            ORDER BY xxhash64(p.view_id, p.user_id, p.property_id, p.timestamp, {seed}), p.timestamp
             LIMIT {limits['events']}""",
         "customer_support_logs": f"""
             SELECT * FROM {src}.customer_support_logs
@@ -123,7 +125,7 @@ def load_universe(spark, cfg: GenConfig, check_contract: bool = True) -> tuple[d
         if name == "extra_users":
             continue
         rows = [r.asDict(recursive=True) for r in df.collect()]
-        if name in PRIMARY_KEYS:
+        if name in PRIMARY_KEYS and name not in NOT_UNIQUE:
             rows, removed = _dedupe(rows, PRIMARY_KEYS[name])
             report["source_duplicates_removed"][name] = removed
         universe[name] = rows

@@ -2,6 +2,8 @@ Master architecture & source-generation brief \| 10 December 2026
 
 Databricks Certified Data Engineer Associate • Azure Premium • Development environment
 
+> **Decision 2026-12-11:** the operational database is Azure SQL Database (T-SQL), not PostgreSQL, to keep cost near zero. Wherever this brief says PostgreSQL, read Azure SQL Database. Details: `source_init/AZURE_SQL.md`.
+
 # 1. Objective and working agreement
 
 Build a challenging end-to-end lakehouse from simulated external source systems derived from samples.wanderbricks. The student knows SQL, Python and basic Spark. Work requirement → design → implementation → validation. The mentor provides technical requirements, decisions, failure scenarios and acceptance criteria, not implementation solutions. Source generation is the exception: Claude may write runnable scaffolding. Avoid generic project management and corporate storytelling. Target the August 2026 exam guide; full August-specific alignment has not been independently confirmed. Official certification: https://www.databricks.com/learn/certification/data-engineer-associate

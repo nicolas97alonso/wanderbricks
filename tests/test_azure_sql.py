@@ -2,20 +2,20 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from wb_gen.feed import write_output
-from wb_gen.postgres import ADDED_COLUMNS, SCHEMA, TABLES, generate_postgres
+from wb_gen.azure_sql import ADDED_COLUMNS, SCHEMA, TABLES, generate_azure_sql
 
 
 @pytest.fixture
 def out(universe, cfg):
-    return generate_postgres(universe, cfg)
+    return generate_azure_sql(universe, cfg)
 
 
 def _states(out) -> dict:
@@ -54,16 +54,17 @@ def _total(counts: dict) -> int:
 
 def test_scripts_are_single_guarded_transactions(out):
     for path, content in out.data_files:
-        m = re.fullmatch(r"batch_(\d{3})/postgresql_(\d{3})_(\d{2})_[a-z_]+\.sql", path)
+        m = re.fullmatch(r"batch_(\d{3})/azure_sql_(\d{3})_(\d{2})_[a-z_]+\.sql", path)
         assert m and m.group(1) == m.group(2), path
         text = content.decode("utf-8")
-        assert text.count("BEGIN;") == 1 and text.rstrip().endswith("COMMIT;"), path
-        assert "RAISE EXCEPTION" in text, path
-        assert f"VALUES ('{m.group(2)}_{m.group(3)}', 'batch_{m.group(1)}')" in text, path
+        assert text.count("BEGIN TRANSACTION;") == 1 and text.rstrip().endswith("COMMIT TRANSACTION;"), path
+        assert "SET XACT_ABORT ON;" in text and "THROW" in text, path
+        assert not re.search(r"^\s*GO\s*$", text, re.M), "GO is a client command, scripts must be single batches"
+        assert f"VALUES (N'{m.group(2)}_{m.group(3)}', N'batch_{m.group(1)}')" in text, path
 
 
 def test_deterministic(universe, cfg):
-    a, b = generate_postgres(universe, cfg), generate_postgres(universe, cfg)
+    a, b = generate_azure_sql(universe, cfg), generate_azure_sql(universe, cfg)
     assert a.data_files == b.data_files
     assert a.manifest_files == b.manifest_files
 
@@ -120,98 +121,96 @@ def test_defects_present_in_state(out):
 
 def test_sql_escapes_quotes_and_hides_personal_values(universe, out):
     sql = b"".join(c for _, c in out.data_files).decode()
-    assert "'Guest''s travel plans changed'" in sql
+    assert "N'Guest''s travel plans changed'" in sql
     assert not any(u["email"] in sql for u in universe["users"])
 
 
 def test_write_output(out, cfg):
     write_output(out, cfg)
     for path, content in out.data_files:
-        assert Path(f"{cfg.staging_dir}/postgresql/{path}").read_bytes() == content
-    assert Path(f"{cfg.manifest_dir}/postgresql/manifest.json").exists()
+        assert Path(f"{cfg.staging_dir}/azure_sql/{path}").read_bytes() == content
+    assert Path(f"{cfg.manifest_dir}/azure_sql/manifest.json").exists()
 
 
-def _pg_bin() -> Path | None:
-    try:
-        prefix = subprocess.run(["brew", "--prefix", "postgresql@17"], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    bin_dir = Path(prefix.strip()) / "bin"
-    return bin_dir if all((bin_dir / b).exists() for b in ("initdb", "pg_ctl", "psql")) else None
+# Real-server test. Needs a throwaway SQL Server you started yourself (never Azure) and pymssql:
+#   WB_TEST_MSSQL=127.0.0.1:14330 WB_TEST_MSSQL_PASSWORD=<sa password> uv run pytest tests/test_azure_sql.py
+MSSQL = os.environ.get("WB_TEST_MSSQL")
+PKS = {"users": "user_id", "bookings": "booking_id", "booking_updates": "booking_update_id"}
 
 
-PG_BIN = _pg_bin()
-PORT = "54329"
-TS = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d(?:\.\d+)?)\+00:00$")
+@pytest.mark.skipif(not MSSQL, reason="set WB_TEST_MSSQL=host:port and WB_TEST_MSSQL_PASSWORD to run against a local SQL Server")
+def test_scripts_apply_on_real_sql_server(out):
+    pymssql = pytest.importorskip("pymssql")
+    host, port = MSSQL.split(":")
 
+    def connect(db="master"):
+        return pymssql.connect(server=host, port=port, user="sa", password=os.environ["WB_TEST_MSSQL_PASSWORD"],
+                               database=db, autocommit=True, login_timeout=30)
 
-@pytest.mark.skipif(PG_BIN is None, reason="postgresql@17 binaries not found (brew install postgresql@17)")
-def test_scripts_apply_on_real_postgres(out):
-    # Short tempdir: the unix socket path must stay under ~104 bytes on macOS.
-    tmp = tempfile.mkdtemp(prefix="wbpg")
-    env = {**os.environ, "PGHOST": tmp, "PGPORT": PORT, "PGUSER": "postgres", "PGTZ": "UTC"}
-    data = f"{tmp}/data"
-    started = False
+    def norm(v):
+        if isinstance(v, datetime):
+            return v.isoformat(sep=" ")
+        if isinstance(v, date):
+            return v.isoformat()
+        return str(v) if isinstance(v, Decimal) else v
 
-    def run(*args, check=True):
-        return subprocess.run([str(PG_BIN / args[0]), *args[1:]], env=env, capture_output=True, text=True, check=check)
-
-    def psql(db, *args, check=True):
-        return run("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", db, *args, check=check)
-
-    def dump(db) -> dict:
-        state = {}
+    def dump(conn) -> dict:
+        state, cur = {}, conn.cursor(as_dict=True)
         for t in TABLES:
-            res = psql(db, "-At", "-c", f"SELECT row_to_json(x) FROM {SCHEMA}.{t} x")
-            for line in res.stdout.splitlines():
-                row = json.loads(line, parse_float=Decimal)
-                row = {c: str(v) if isinstance(v, Decimal) else TS.sub(r"\1 \2", v) if isinstance(v, str) else v
-                       for c, v in row.items()}
-                pk = row[{"users": "user_id", "bookings": "booking_id", "booking_updates": "booking_update_id"}[t]]
-                state[(t, pk)] = row
+            cur.execute(f"SELECT * FROM {SCHEMA}.{t}")
+            for r in cur.fetchall():
+                row = {c: norm(v) for c, v in r.items()}
+                state[(t, row[PKS[t]])] = row
         return state
 
-    try:
-        run("initdb", "-D", data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-locale")
-        run("pg_ctl", "-D", data, "-l", f"{tmp}/server.log", "-w", "-o", f"-p {PORT} -k {tmp} -c listen_addresses=''", "start")
-        started = True
-        for db in ("wb", "wb_order"):
-            psql("postgres", "-c", f"CREATE DATABASE {db}")
-        scripts = {}
-        for path, content in out.data_files:
-            p = Path(tmp, "scripts", path)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(content)
-            scripts[path] = str(p)
+    def apply(conn, path):
+        conn.cursor().execute(Path(scripts[path]).read_text(encoding="utf-8"))
 
-        expected = _states(out)
-        before = {}
+    def refused(conn, path) -> str:
+        with pytest.raises(Exception) as err:
+            apply(conn, path)
+        return str(err.value)
+
+    tmp = tempfile.mkdtemp(prefix="wbsql")
+    scripts = {}
+    for path, content in out.data_files:
+        p = Path(tmp, path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+        scripts[path] = str(p)
+
+    dbs = ("wb_test_main", "wb_test_order")
+    master = connect()
+    try:
+        for db in dbs:
+            master.cursor().execute(f"IF DB_ID('{db}') IS NOT NULL DROP DATABASE {db}; CREATE DATABASE {db}")
+        conn = connect(dbs[0])
+        expected, before = _states(out), {}
         for b in out.manifest["batches"]:
             batch_counts = {t: {"inserts": 0, "updates": 0, "deletes": 0} for t in TABLES}
             for f in b["files"]:
-                psql("wb", "-f", scripts[f["path"]])
-                after = dump("wb")
+                apply(conn, f["path"])
+                after = dump(conn)
                 delta = _diff(before, after)
                 assert _total(delta) == f["rows"], f["path"]
                 for t in TABLES:
                     for k, v in delta[t].items():
                         batch_counts[t][k] += v
-                again = psql("wb", "-f", scripts[f["path"]], check=False)
-                assert again.returncode != 0 and re.search(r"already (applied|exists)", again.stderr), again.stderr
-                assert dump("wb") == after
+                assert re.search(r"already (applied|exists)", refused(conn, f["path"]))
+                assert dump(conn) == after
                 before = after
             assert batch_counts == b["expected_changes"]["by_table"], b["batch"]
             assert before == expected[b["batch"]], b["batch"]
 
         files = [f["path"] for b in out.manifest["batches"] for f in b["files"]]
-        early = psql("wb_order", "-f", scripts[files[1]], check=False)
-        assert early.returncode != 0 and "apply 001_01 first" in early.stderr, early.stderr
-        psql("wb_order", "-f", scripts[files[0]])
-        psql("wb_order", "-f", scripts[files[1]])
-        skipped = psql("wb_order", "-f", scripts[files[3]], check=False)
-        assert skipped.returncode != 0 and "needs script 002_01 applied first" in skipped.stderr, skipped.stderr
-        assert dump("wb_order") == expected["batch_001"]
+        conn2 = connect(dbs[1])
+        assert "apply 001_01 first" in refused(conn2, files[1])
+        apply(conn2, files[0])
+        apply(conn2, files[1])
+        assert "needs script 002_01 applied first" in refused(conn2, files[3])
+        assert dump(conn2) == expected["batch_001"]
     finally:
-        if started:
-            run("pg_ctl", "-D", data, "-m", "fast", "-w", "stop", check=False)
+        for db in dbs:
+            master.cursor().execute(f"IF DB_ID('{db}') IS NOT NULL BEGIN ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {db}; END")
+        master.close()
         shutil.rmtree(tmp, ignore_errors=True)
