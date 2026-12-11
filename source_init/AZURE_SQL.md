@@ -59,11 +59,10 @@ Cheapest options in France Central, from the public Azure price list:
 | Azure SQL Database free offer | $0 (as remembered: 100,000 vCore-seconds and 32 GB per month, serverless) |
 | Azure SQL Database Basic (5 DTU, 2 GB) | $0.201 per day, about $6 a month |
 
-UNVERIFIED: the free offer is not in the price list. Check in the portal that
-it applies to your subscription and what happens when the free amount runs
-out (pause until next month, or bill). Add a budget alert; it does not cap
-spending. A serverless database that auto-paused takes a while to resume, so
-the first JDBC connection after a pause can fail. Retry it.
+Confirmed in the portal (2026-12-11): the free offer gives 100,000 vCore seconds, 32 GB of data and 32 GB of
+backup storage per month for the lifetime of the subscription. With overage billing disabled there is no charge:
+the database pauses when the free amount is used up. A paused database takes a while to resume, so the first
+JDBC connection after a pause can fail (error 40613). Retry it. Add a budget alert anyway; it does not cap spending.
 
 ## Create the database (manual, not done here)
 
@@ -80,7 +79,18 @@ egress IP (Network Connectivity Configuration) or you use a classic cluster.
 
 ## Apply one batch
 
-With `sqlcmd` (`brew install sqlcmd`, the Go version):
+Nothing has to connect from your own machine.
+
+**Option 1: Databricks notebook `09_apply_azure_sql`.** Set the widgets `server` (the full
+`<name>.database.windows.net`), `database` and `script` (for example `batch_001/azure_sql_001_01_schema.sql`)
+and run it. It reads the staged script from the volume and runs it with the login stored in the secret scope
+(see below). Run the files of a batch one after the other, in the order of the table above.
+UNVERIFIED: the notebook has only been tested against a local SQL engine, not against Azure SQL Database or
+your compute. If the connection fails, paste the error.
+
+**Option 2: Azure portal.** Open the database, then Query editor, sign in, paste the script text and run it.
+
+**Option 3: `sqlcmd` from a machine that may connect:**
 
 ```sh
 read -rs SQLCMDPASSWORD && export SQLCMDPASSWORD
@@ -90,9 +100,8 @@ for f in batch_001/*.sql; do
 done
 ```
 
-`-b` makes sqlcmd stop with a non-zero exit code on an error. UNVERIFIED: that
-this sqlcmd reads the UTF-8 files correctly for non-ASCII names; if accents
-look wrong, run the file in the portal query editor or VS Code instead.
+`-b` makes sqlcmd stop with a non-zero exit code on an error. UNVERIFIED: that this sqlcmd reads the UTF-8
+files correctly for non-ASCII names.
 
 Repeat with `batch_002`, ... only after the previous batch has been ingested.
 Re-running a script fails with `already applied`; skipping one fails with
@@ -110,12 +119,19 @@ DROP SCHEMA wanderbricks_src;
 
 ## Credentials in Databricks (JDBC)
 
-Store the login and password in a secret scope, never in a notebook or bundle:
+Store the login and password in a secret scope, never in a notebook, a file or Git. The Databricks CLI
+(`databricks secrets put-secret wanderbricks-sql sql-password`, which prompts for the value) is one way. Without
+the CLI, run this once in a scratch notebook that you do not commit. Type the password into the widget, run the
+cell, then remove the widget and clear the cell output:
 
-```sh
-databricks secrets create-scope wanderbricks-sql
-databricks secrets put-secret wanderbricks-sql sql-user       # prompts for the value
-databricks secrets put-secret wanderbricks-sql sql-password
+```python
+from databricks.sdk import WorkspaceClient
+w = WorkspaceClient()
+dbutils.widgets.text("pw", "")
+w.secrets.create_scope("wanderbricks-sql")
+w.secrets.put_secret("wanderbricks-sql", "sql-user", string_value="wbadmin")
+w.secrets.put_secret("wanderbricks-sql", "sql-password", string_value=dbutils.widgets.get("pw"))
+dbutils.widgets.remove("pw")
 ```
 
 Read them at runtime with `dbutils.secrets.get("wanderbricks-sql", "sql-password")`;

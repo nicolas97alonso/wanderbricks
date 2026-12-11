@@ -17,6 +17,7 @@ _common.ipynb                    widgets + cfg, used by every notebook via %run
 06_prepare_azure_sql.ipynb        users, bookings, booking_updates, T-SQL scripts
 07_release_batch.ipynb           release one feed batch to the inbox; status; reset
 08_validate_generated_data.ipynb independent checks of every staged/released file
+09_apply_azure_sql.ipynb         applies one staged T-SQL script to the Azure SQL database (JDBC lab)
 AZURE_SQL.md                     creating the database, applying the scripts, secrets for JDBC, cost
 wb_gen/                          Python package used by the notebooks (pure Python except sampling.py)
 ```
