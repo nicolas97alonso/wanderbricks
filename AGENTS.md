@@ -101,8 +101,10 @@ Format-specific complexity to include is listed in brief section 7.4.
 ## Current state
 
 - Infrastructure and UC objects: done.
-- `source_init/00_discover_sources.ipynb`: empty. Next step is discovery,
-  inspect the payments schema and five sample rows, generate and validate
-  fixtures, release baseline payments only. COPY INTO is the first ingestion
-  exercise.
+- `source_init/`: notebooks 00-08 and `wb_gen/` written and tested locally
+  (`uv run --python 3.12 pytest -q`); not yet run in Databricks. Next step:
+  run `00_discover_sources`, generate, validate, release payments batch 1 only.
+  COPY INTO is the first ingestion exercise.
+- Generator logic lives in `source_init/wb_gen/` (pure Python, testable
+  locally); notebooks only sample with Spark and call it. Keep it that way.
 - PostgreSQL deferred to the JDBC lab. Governance deferred until Gold exists.

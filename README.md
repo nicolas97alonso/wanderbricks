@@ -19,8 +19,7 @@ config wins.
 |---|---|
 | Azure workspace, storage, external locations | Done |
 | Catalog, schemas, volumes ([`config/config.ipynb`](config/config.ipynb)) | Done |
-| Source discovery (`source_init/00_discover_sources`) | Empty, next step |
-| Source data generation | Not started |
+| Source discovery and generation ([`source_init/`](source_init/README.md)) | Written and tested locally; not yet run in Databricks |
 | Ingestion, pipelines, jobs, bundles | Not started |
 | PostgreSQL | Not provisioned (deferred to the JDBC lab) |
 | Governance | Deferred until Gold data exists |
@@ -121,26 +120,15 @@ Pipelines. Deployment: Declarative Automation Bundles.
 
 ```
 config/config.ipynb      catalog, schema and volume DDL (source of truth, already applied)
-source_init/             source data generation notebooks
+source_init/             source data generation notebooks and the wb_gen package
+tests/                   local pytest suite for wb_gen
 docs/master_brief.md     architecture and working brief
 ```
 
-Planned `source_init/` notebooks:
-
-| Notebook | Purpose |
-|---|---|
-| `00_discover_sources` | inspect `samples.wanderbricks` tables, columns, keys |
-| `01_generate_payments` | payments CSV |
-| `02_generate_reviews` | reviews Parquet |
-| `03_generate_reference_data` | destinations CSV |
-| `04_generate_web_events` | clickstream and page_views NDJSON |
-| `05_generate_api_payloads` | hosts, properties, support logs JSON |
-| `06_prepare_postgresql` | init and change SQL scripts |
-| `07_release_batch` | publish one batch to `inbox/` |
-| `08_validate_generated_data` | check generated files against the manifest |
-
-All generators share configuration (catalog, source root, staging root, seed,
-size, run ID). Generated data, credentials and pipeline state stay out of Git.
+Generation, release, validation and the feed contracts are described in
+[`source_init/README.md`](source_init/README.md). Run the local tests with
+`uv run --python 3.12 pytest -q`. Generated data, credentials and pipeline state
+stay out of Git.
 
 ## Roadmap
 

@@ -1,0 +1,18 @@
+# Local generation output, never commit generated data
+/out/
+*.parquet
+*.ndjson
+*.csv
+
+# Secrets
+.env
+*.pem
+.databrickscfg
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+
+# Databricks
+.databricks/
