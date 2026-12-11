@@ -45,7 +45,7 @@ themselves.
 | Checkpoints | `/Volumes/wanderbricks_dev/ops/checkpoints/` |
 | Schema tracking | `/Volumes/wanderbricks_dev/ops/schema_tracking/` |
 | Storage account | `sawanderbricksdev` (containers `landing`, `managed`) |
-| Credential | `ws_wanderbricks_dev_7405614701125276` |
+| Credential | `sc_wanderbricks_dev` (both external locations). `ws_wanderbricks_dev_7405614701125276` is the workspace default credential: Unity Catalog only lets it reach the workspace's own storage, so never use it for `sawanderbricksdev` |
 | External locations | `el_wanderbricks_dev_landing`, `el_wanderbricks_dev_managed` |
 | Future ops tables | `ops.watermarks`, `ops.audit_logs` (managed Delta) |
 

@@ -14,12 +14,12 @@ Build a challenging end-to-end lakehouse from simulated external source systems 
 | Workspace | Azure Databricks Premium, France Central |
 | Storage | sawanderbricksdev; ADLS Gen2, Standard LRS, Hot |
 | Security | Anonymous and shared-key access disabled; Entra, TLS 1.2, Microsoft-managed encryption. Public network access for isolated practice only. |
-| Identity | Existing Access Connector; Storage Blob Data Contributor assigned; existing managed identity credential reused. |
+| Identity | Existing Access Connector; Storage Blob Data Contributor assigned; storage credential sc_wanderbricks_dev (the workspace default credential ws_wanderbricks_dev_7405614701125276 cannot be used for external locations). |
 | External locations | el_wanderbricks_dev_landing; el_wanderbricks_dev_managed |
 | Git / PostgreSQL | Git connected; PostgreSQL not yet provisioned. |
 | Governance | Deferred until data exists. |
 
-Keep the workspace-provisioned storage and default catalog untouched. Reuse the existing credential ws_wanderbricks_dev_7405614701125276. Two custom containers only: landing and managed. No additional storage resources are necessary for the agreed architecture.
+Keep the workspace-provisioned storage and default catalog untouched. ~~Reuse the existing credential ws_wanderbricks_dev_7405614701125276.~~ Correction (2026-12-11): that is the workspace default credential, which Unity Catalog restricts to the workspace's own storage (PERMISSION_DENIED on `sawanderbricksdev`). Both external locations now use the storage credential sc_wanderbricks_dev. Two custom containers only: landing and managed. No additional storage resources are necessary for the agreed architecture.
 
 # 3. Unity Catalog and physical storage
 
