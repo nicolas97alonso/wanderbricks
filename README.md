@@ -31,7 +31,7 @@ config wins.
 | Resource group | `rg-wanderbricks-dev` (subscription `sub-wanderbricks-dev`) |
 | Workspace | Azure Databricks Premium, France Central |
 | Storage account | `sawanderbricksdev` (ADLS Gen2), containers `landing` and `managed` |
-| Storage credential | `ws_wanderbricks_dev_7405614701125276` (existing Access Connector) |
+| Storage credential | `sc_wanderbricks_dev`, used by both external locations. The workspace default `ws_wanderbricks_dev_7405614701125276` cannot access `sawanderbricksdev` |
 | External locations | `el_wanderbricks_dev_landing`, `el_wanderbricks_dev_managed` |
 
 The infrastructure already exists. Do not recreate it.
