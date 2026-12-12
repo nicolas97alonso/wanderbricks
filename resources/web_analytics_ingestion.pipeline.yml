@@ -1,0 +1,11 @@
+resources:
+  pipelines:
+    pipeline_web_analytics_ingestion:
+      name: pipeline_web_analytics_ingestion
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      serverless: true
+      continuous: false
+      libraries:
+        - file:
+            path: ../bronze/pipeline_web_analytics_ingestion/transformations/01_ingest_page_views.sql
