@@ -1,0 +1,28 @@
+bundle:
+  name: wanderbricks
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Target Unity Catalog catalog
+
+  schema:
+    description: Target schema
+    default: bronze
+
+  run_id:
+    description: Source data generation run
+    default: run_001
+
+targets:
+  dev:
+    default: true
+    mode: development
+
+    workspace:
+      host: https://adb-7405614701125276.16.azuredatabricks.net
+
+    variables:
+      catalog: wanderbricks_dev

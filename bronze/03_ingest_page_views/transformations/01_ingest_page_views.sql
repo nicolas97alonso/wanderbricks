@@ -9,5 +9,3 @@ from stream read_files(
   format => 'json',
   recursiveFileLookup => true
 )
-
-
