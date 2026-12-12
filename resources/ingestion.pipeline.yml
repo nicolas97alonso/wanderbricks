@@ -1,11 +1,11 @@
 resources:
   pipelines:
-    pipeline_page_views:
-      name: pipeline_page_views
+    pipeline_ingestion:
+      name: pipeline_ingestion
       catalog: ${var.catalog}
       schema: ${var.schema}
       serverless: true
       continuous: false
       libraries:
         - file:
-            path: ../bronze/03_ingest_page_views/transformations/01_ingest_page_views.sql
+            path: ../bronze/pipeline_ingestion/transformations/01_ingest_page_views.sql
