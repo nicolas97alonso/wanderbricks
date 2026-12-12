@@ -1,0 +1,11 @@
+resources:
+  pipelines:
+    pipeline_web_analytics_transformation:
+      name: pipeline_web_analytics_transformation
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      serverless: true
+      continuous: false
+      libraries:
+        - file:
+            path: ../silver/pipeline_web_analytics_transformation/transformations/01_transform_page_views.sql
