@@ -21,7 +21,7 @@ config wins.
 | Catalog, schemas, volumes ([`config/config.ipynb`](config/config.ipynb)) | Done |
 | Source discovery and generation ([`source_init/`](source_init/README.md)) | Written and tested locally; not yet run in Databricks |
 | Ingestion, pipelines, jobs, bundles | Not started |
-| Azure SQL Database | Not provisioned (deferred to the JDBC lab; replaces PostgreSQL, see `source_init/AZURE_SQL.md`) |
+| Azure SQL Database | Not provisioned (deferred to the JDBC lab; replaces PostgreSQL, see `source_init/azure_sql.md`) |
 | Governance | Deferred until Gold data exists |
 
 ## Infrastructure

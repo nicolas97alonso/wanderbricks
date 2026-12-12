@@ -8,4 +8,4 @@ resources:
       continuous: false
       libraries:
         - file:
-            path: ../bronze/pipeline_web_analytics_ingestion/transformations/01_ingest_page_views.sql
+            path: ../bronze/pipeline_web_analytics_ingestion/transformations/ingest_page_views.sql

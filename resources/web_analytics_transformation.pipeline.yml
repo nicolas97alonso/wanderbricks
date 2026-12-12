@@ -8,4 +8,4 @@ resources:
       continuous: false
       libraries:
         - file:
-            path: ../silver/pipeline_web_analytics_transformation/transformations/01_transform_page_views.sql
+            path: ../silver/pipeline_web_analytics_transformation/transformations/transform_page_views.sql

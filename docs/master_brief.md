@@ -2,7 +2,7 @@ Master architecture & source-generation brief \| 10 December 2026
 
 Databricks Certified Data Engineer Associate • Azure Premium • Development environment
 
-> **Decision 2026-12-11:** the operational database is Azure SQL Database (T-SQL), not PostgreSQL, to keep cost near zero. Wherever this brief says PostgreSQL, read Azure SQL Database. Details: `source_init/AZURE_SQL.md`.
+> **Decision 2026-12-11:** the operational database is Azure SQL Database (T-SQL), not PostgreSQL, to keep cost near zero. Wherever this brief says PostgreSQL, read Azure SQL Database. Details: `source_init/azure_sql.md`.
 
 # 1. Objective and working agreement
 
