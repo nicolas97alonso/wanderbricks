@@ -7,5 +7,5 @@ resources:
       serverless: true
       continuous: false
       libraries:
-        - file:
+        - glob:
             path: ../silver/pipeline_web_analytics_transformation/transformations/*.sql
